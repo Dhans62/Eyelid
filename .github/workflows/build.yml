@@ -1,0 +1,49 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Collect files + SHA-256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/eyelid.exe dist/eyelid.exe
+          $h = (Get-FileHash dist/eyelid.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  eyelid.exe" | Out-File -Encoding ascii dist/eyelid.exe.sha256
+          Get-Content dist/eyelid.exe.sha256
+          (Get-Item dist/eyelid.exe).Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eyelid-windows-x64
+          path: dist/*
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/eyelid.exe
+            dist/eyelid.exe.sha256
+          generate_release_notes: true
