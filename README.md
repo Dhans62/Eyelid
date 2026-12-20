@@ -30,7 +30,9 @@ It does not sleep, lock or hibernate your PC.
 | Action | How |
 |---|---|
 | Toggle ON/OFF | `Ctrl+Alt+L` or left-click the tray icon |
-| Menu / Exit | Right-click the tray icon |
+| Menu | Right-click the tray icon |
+| Keep system awake | Menu item, checked by default: no sleep from inactivity while Eyelid is ON |
+| Remove Eyelid | Menu → **Uninstall Eyelid...** (see below) |
 | Status | Green dot = ON, grey dot = OFF (hover for details) |
 | Custom timeout | `eyelid.exe --timeout 120` (seconds, 5 to 86400) |
 | Start with Windows | `Win+R` → `shell:startup` → put a shortcut to `eyelid.exe` there |
@@ -58,6 +60,26 @@ It is off by default.
 
 If a Startup shortcut exists, it keeps working: it hands over to the admin task automatically.
 
+## Keep system awake
+
+While Eyelid is ON, it tells Windows the system is in use, so the PC does not go
+to sleep just because you are away. This is what keeps music, downloads and
+automation running with the screen off. It is checked by default; untick it in the
+menu if you want normal sleep behaviour. Closing the lid or pressing the power
+button still puts the PC to sleep (change that in Windows Power Options).
+
+## Uninstall
+
+Right-click the tray icon → **Uninstall Eyelid...** → Yes. It:
+
+- restores your original "password on wake" setting,
+- removes the `Eyelid` scheduled task and any Eyelid shortcut in the Startup folders,
+- deletes its small data folder and `eyelid.exe` itself.
+
+If the exe was started with admin rights you will see one Windows prompt first.
+Manual removal, if the menu is not reachable: run `schtasks /delete /tn Eyelid /f`
+in an admin Command Prompt, delete the shortcut in `shell:startup`, then delete `eyelid.exe`.
+
 ## Download
 
 Get `eyelid.exe` from the [Releases](../../releases) page. No installer.
@@ -74,8 +96,8 @@ SmartScreen warns about any new unsigned program. To run it:
 
 - It is open source, one file: [`src/main.rs`](src/main.rs).
 - It makes **no network connections**.
-- Basic mode needs **no admin rights**, writes **no files** and changes **no settings**.
-- The optional "Skip password on wake" is the only thing that changes anything: one power setting and one scheduled task, both undone when you untick it. While it is active, a tiny `restore.txt` in `%LOCALAPPDATA%\Eyelid` remembers your original value.
+- Basic mode needs **no admin rights**, writes **no files** and changes **no settings** (apart from telling Windows not to sleep while ON, which ends when Eyelid exits).
+- The optional "Skip password on wake" is the only thing that changes anything else: one power setting and one scheduled task, both undone when you untick it or uninstall. While it is active, a tiny `restore.txt` in `%LOCALAPPDATA%\Eyelid` remembers your original value.
 - Releases are built by GitHub Actions from this repository, and a SHA-256 is published next to each exe.
   Check it in PowerShell: `Get-FileHash eyelid.exe -Algorithm SHA256`
 - Or build it yourself (below).
@@ -92,8 +114,8 @@ Output: `target/release/eyelid.exe`. Requires Rust (stable) and the MSVC toolcha
 
 - **Screen never turns off:** a tool simulating keyboard/mouse input (pyautogui, AutoHotkey clicks, mouse jigglers) counts as input. Playwright, Selenium and Puppeteer normally don't.
 - **Eyelid doesn't start after moving the exe:** the scheduled task points to the old path. Run `schtasks /delete /tn Eyelid /f` in an admin Command Prompt, then start Eyelid again.
-- **PC goes to sleep:** Eyelid does not prevent sleep. Set Sleep/Hibernate to "Never" and, on laptops, "When I close the lid" to "Do nothing".
-- Some laptops with Modern Standby handle monitor-off differently.
+- **Music or jobs pause when the screen turns off:** keep "Keep system awake" checked, set Sleep to "Never" in Windows Power Options and, on laptops, "When I close the lid" to "Do nothing". Run `powercfg /a` to see which sleep states your PC supports.
+- Some laptops with Modern Standby handle monitor-off differently and may still throttle background apps.
 
 ## Roadmap
 
@@ -140,7 +162,9 @@ Tidak membuat PC tidur, terkunci, atau hibernate.
 | Aksi | Cara |
 |---|---|
 | ON/OFF | `Ctrl+Alt+L` atau klik kiri ikon tray |
-| Menu / Keluar | Klik kanan ikon tray |
+| Menu | Klik kanan ikon tray |
+| Jaga sistem tetap bangun | Item menu, tercentang secara default: tidak tidur karena tidak ada aktivitas saat Eyelid ON |
+| Hapus Eyelid | Menu → **Uninstall Eyelid...** (lihat di bawah) |
 | Status | Titik hijau = ON, abu-abu = OFF (arahkan kursor untuk detail) |
 | Ubah timeout | `eyelid.exe --timeout 120` (detik, 5 sampai 86400) |
 | Jalan saat Windows start | `Win+R` → `shell:startup` → taruh shortcut `eyelid.exe` di sana |
@@ -168,6 +192,26 @@ Opsi ini mati secara default.
 
 Kalau shortcut Startup sudah ada, tetap bekerja: ia menyerahkan ke task admin secara otomatis.
 
+## Jaga sistem tetap bangun
+
+Saat Eyelid ON, Eyelid memberi tahu Windows bahwa sistem sedang dipakai, jadi PC tidak
+tidur hanya karena Anda menjauh. Inilah yang menjaga musik, download, dan automation tetap
+jalan saat layar mati. Opsi ini tercentang secara default; hilangkan centangnya di menu
+kalau ingin perilaku sleep normal. Menutup lid atau menekan tombol power tetap membuat PC
+tidur (ubah di Power Options Windows).
+
+## Hapus (uninstall)
+
+Klik kanan ikon tray → **Uninstall Eyelid...** → Yes. Yang dilakukan:
+
+- mengembalikan setting "password saat bangun" yang asli,
+- menghapus scheduled task `Eyelid` dan shortcut Eyelid di folder Startup,
+- menghapus folder datanya yang kecil dan `eyelid.exe` itu sendiri.
+
+Kalau exe dijalankan dengan hak admin, akan muncul satu prompt Windows dulu.
+Hapus manual kalau menu tidak bisa dijangkau: jalankan `schtasks /delete /tn Eyelid /f`
+di Command Prompt admin, hapus shortcut di `shell:startup`, lalu hapus `eyelid.exe`.
+
 ## Unduh
 
 Ambil `eyelid.exe` dari halaman [Releases](../../releases). Tanpa installer.
@@ -184,8 +228,8 @@ memperingatkan setiap program baru yang tidak bertanda tangan. Cara menjalankan:
 
 - Open source, satu file: [`src/main.rs`](src/main.rs).
 - **Tidak ada koneksi jaringan**.
-- Mode dasar **tidak butuh admin**, **tidak menulis file**, dan **tidak mengubah setting**.
-- Hanya opsi "Skip password on wake" yang mengubah sesuatu: satu setting daya dan satu scheduled task, keduanya dibatalkan saat opsinya dicentang ulang. Saat aktif, file kecil `restore.txt` di `%LOCALAPPDATA%\Eyelid` menyimpan nilai asli Anda.
+- Mode dasar **tidak butuh admin**, **tidak menulis file**, dan **tidak mengubah setting** (selain memberi tahu Windows agar tidak tidur saat ON, yang berakhir saat Eyelid ditutup).
+- Hanya opsi "Skip password on wake" yang mengubah hal lain: satu setting daya dan satu scheduled task, keduanya dibatalkan saat opsinya dicentang ulang atau saat uninstall. Saat aktif, file kecil `restore.txt` di `%LOCALAPPDATA%\Eyelid` menyimpan nilai asli Anda.
 - Rilis dibuat oleh GitHub Actions dari repo ini, dan SHA-256 dipublikasikan di samping exe.
   Cek di PowerShell: `Get-FileHash eyelid.exe -Algorithm SHA256`
 - Atau build sendiri (di bawah).
@@ -202,8 +246,8 @@ Hasil: `target/release/eyelid.exe`. Butuh Rust (stable) dan toolchain MSVC.
 
 - **Layar tidak pernah mati:** tool yang menyimulasikan input keyboard/mouse (pyautogui, klik AutoHotkey, mouse jiggler) dihitung sebagai input. Playwright, Selenium, dan Puppeteer biasanya tidak.
 - **Eyelid tidak jalan setelah exe dipindah:** scheduled task menunjuk ke lokasi lama. Jalankan `schtasks /delete /tn Eyelid /f` di Command Prompt admin, lalu jalankan Eyelid lagi.
-- **PC tidur:** Eyelid tidak mencegah sleep. Set Sleep/Hibernate ke "Never" dan, di laptop, "When I close the lid" ke "Do nothing".
-- Beberapa laptop dengan Modern Standby menangani monitor-off secara berbeda.
+- **Musik atau pekerjaan terjeda saat layar mati:** biarkan "Keep system awake" tercentang, set Sleep ke "Never" di Power Options Windows dan, di laptop, "When I close the lid" ke "Do nothing". Jalankan `powercfg /a` untuk melihat status sleep yang didukung PC Anda.
+- Beberapa laptop dengan Modern Standby menangani monitor-off secara berbeda dan masih bisa membatasi aplikasi latar belakang.
 
 ## Lisensi
 

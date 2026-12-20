@@ -29,6 +29,7 @@ use std::time::Duration;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -41,6 +42,8 @@ const HOTKEY_ID: i32 = 1;
 const ID_TOGGLE: usize = 1001;
 const ID_EXIT: usize = 1002;
 const ID_NOLOCK: usize = 1003;
+const ID_AWAKE: usize = 1004;
+const ID_UNINSTALL: usize = 1005;
 const SC_MONITORPOWER_CMD: usize = 0xF170;
 const MONITOR_OFF: isize = 2;
 const REASSERT_MS: u32 = 30_000;
@@ -49,6 +52,7 @@ const TASK_NAME: &str = "Eyelid";
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static NOLOCK_PREF: AtomicBool = AtomicBool::new(false);
+static KEEP_AWAKE: AtomicBool = AtomicBool::new(true);
 static SENT: AtomicBool = AtomicBool::new(false);
 static LAST_SENT: AtomicU32 = AtomicU32::new(0);
 static TIMEOUT_MS: AtomicU32 = AtomicU32::new(300_000);
@@ -187,17 +191,19 @@ fn delete_task() {
     let _ = run("schtasks", &["/delete", "/tn", TASK_NAME, "/f"]);
 }
 
-/// Asks Windows (UAC) to start this exe again as admin with --enable-nolock.
-fn relaunch_elevated() -> bool {
+/// Asks Windows (UAC) to start this exe again as admin with the given argument.
+fn relaunch_elevated(arg: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut path: Vec<u16> = exe.as_os_str().encode_wide().collect();
     path.push(0);
+    let mut params: Vec<u16> = arg.encode_utf16().collect();
+    params.push(0);
     unsafe {
         let r = ShellExecuteW(
             None,
             w!("runas"),
             PCWSTR(path.as_ptr()),
-            w!("--enable-nolock"),
+            PCWSTR(params.as_ptr()),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         );
@@ -230,8 +236,104 @@ unsafe fn toggle_nolock(hwnd: HWND) {
     } else if is_admin() {
         enable_nolock();
         tray(hwnd, NIM_MODIFY);
-    } else if relaunch_elevated() {
+    } else if relaunch_elevated("--enable-nolock") {
         // The elevated copy takes over; this one closes.
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+// ------------------------------------------------------------- keep awake
+
+/// While Eyelid is ON (and the option is checked) Windows is told the system is
+/// in use, so it does not go to sleep because of inactivity. Must run on the
+/// main thread. Closing the lid or pressing the power button still sleeps.
+fn sync_awake() {
+    let on = ENABLED.load(Ordering::Relaxed) && KEEP_AWAKE.load(Ordering::Relaxed);
+    unsafe {
+        SetThreadExecutionState(if on {
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        } else {
+            ES_CONTINUOUS
+        });
+    }
+}
+
+fn toggle_awake() {
+    let now = !KEEP_AWAKE.load(Ordering::Relaxed);
+    KEEP_AWAKE.store(now, Ordering::Relaxed);
+    sync_awake();
+}
+
+// --------------------------------------------------------------- uninstall
+
+fn remove_startup_shortcuts() {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(a) = std::env::var_os("APPDATA") {
+        dirs.push(PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\Startup"));
+    }
+    if let Some(a) = std::env::var_os("ProgramData") {
+        dirs.push(PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\StartUp"));
+    }
+    for d in dirs {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                if n.contains("eyelid") && n.ends_with(".lnk") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+}
+
+/// Removes everything Eyelid ever changed, then deletes the exe itself.
+fn uninstall() {
+    NOLOCK_PREF.store(false, Ordering::Relaxed);
+    let exe = std::env::current_exe().ok();
+    // Stop any other running copy (for example an elevated one).
+    if let Some(name) = exe.as_ref().and_then(|e| e.file_name()) {
+        let pid = std::process::id();
+        let _ = run(
+            "taskkill",
+            &["/F", "/IM", &name.to_string_lossy(), "/FI", &format!("PID ne {pid}")],
+        );
+    }
+    prompt_apply(false); // restore the original password-on-wake setting
+    delete_task();
+    remove_startup_shortcuts();
+    if let Some(p) = state_path() {
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+    // A running exe cannot delete itself: a short-lived helper does it after we exit.
+    if let Some(e) = exe {
+        let _ = std::process::Command::new("cmd")
+            .raw_arg(format!(
+                "/c ping 127.0.0.1 -n 4 >nul & del /f /q \"{}\"",
+                e.display()
+            ))
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+}
+
+unsafe fn uninstall_flow(hwnd: HWND) {
+    let r = MessageBoxW(
+        None,
+        w!("Remove Eyelid completely?\n\nThis restores your password-on-wake setting, removes the startup task and shortcuts, and deletes eyelid.exe."),
+        w!("Eyelid"),
+        MB_YESNO | MB_ICONQUESTION,
+    );
+    if r != IDYES {
+        return;
+    }
+    if is_admin() || !task_exists() {
+        uninstall();
+        MessageBoxW(None, w!("Eyelid was removed."), w!("Eyelid"), MB_OK);
+        let _ = DestroyWindow(hwnd);
+    } else if relaunch_elevated("--uninstall") {
+        // The elevated copy does the removal and shows the final message.
         let _ = DestroyWindow(hwnd);
     }
 }
@@ -346,6 +448,7 @@ unsafe fn toggle(hwnd: HWND) {
     ENABLED.store(now, Ordering::Relaxed);
     SENT.store(false, Ordering::Relaxed);
     sync_prompt();
+    sync_awake();
     tray(hwnd, NIM_MODIFY);
 }
 
@@ -361,8 +464,15 @@ unsafe fn show_menu(hwnd: HWND) {
     } else {
         MF_STRING
     };
+    let awake_flags = if KEEP_AWAKE.load(Ordering::Relaxed) {
+        MF_STRING | MF_CHECKED
+    } else {
+        MF_STRING
+    };
     let _ = AppendMenuW(menu, MF_STRING, ID_TOGGLE, label);
+    let _ = AppendMenuW(menu, awake_flags, ID_AWAKE, w!("Keep system awake (no sleep)"));
     let _ = AppendMenuW(menu, nolock_flags, ID_NOLOCK, w!("Skip password on wake (admin)"));
+    let _ = AppendMenuW(menu, MF_STRING, ID_UNINSTALL, w!("Uninstall Eyelid..."));
     let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, w!("Exit"));
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
@@ -398,6 +508,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp.0 & 0xFFFF {
                 ID_TOGGLE => toggle(hwnd),
                 ID_NOLOCK => toggle_nolock(hwnd),
+                ID_AWAKE => toggle_awake(),
+                ID_UNINSTALL => uninstall_flow(hwnd),
                 ID_EXIT => {
                     let _ = DestroyWindow(hwnd);
                 }
@@ -437,6 +549,15 @@ fn main() {
         if let Some(s) = args.get(i + 1).and_then(|v| v.parse::<u32>().ok()) {
             TIMEOUT_MS.store(s.clamp(5, 86_400) * 1000, Ordering::Relaxed);
         }
+    }
+
+    // Elevated helper started by the tray menu: remove everything and quit.
+    if has("--uninstall") {
+        uninstall();
+        unsafe {
+            MessageBoxW(None, w!("Eyelid was removed."), w!("Eyelid"), MB_OK);
+        }
+        return;
     }
 
     let admin = is_admin();
@@ -516,6 +637,7 @@ fn main() {
         );
         SetTimer(Some(hwnd), TIMER_ID, 1000, None);
         tray(hwnd, NIM_ADD);
+        sync_awake();
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
